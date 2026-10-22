@@ -11,6 +11,7 @@
 const lazy = {};
 
 ChromeUtils.defineESModuleGetters(lazy, {
+  AboutNewTab: "resource:///modules/AboutNewTab.sys.mjs",
   CustomizableUI: "moz-src:///browser/components/customizableui/CustomizableUI.sys.mjs",
   ContextualIdentityService: "resource://gre/modules/ContextualIdentityService.sys.mjs",
 });
@@ -151,148 +152,6 @@ const NOISE_SITES = [
   "https://www.smithsonianmag.com/",
 ];
 
-// Realistic fingerprint profiles (mainstream browsers, NOT privacy-focused)
-const FINGERPRINT_PROFILES = [
-  // Chrome on Windows 10/11 (most common)
-  {
-    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    platform: "Win32",
-    vendor: "Google Inc.",
-    language: "en-US",
-    languages: ["en-US", "en"],
-    screenWidth: 1920,
-    screenHeight: 1080,
-    colorDepth: 24,
-    deviceMemory: 8,
-    hardwareConcurrency: 8,
-    doNotTrack: null,
-  },
-  {
-    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    platform: "Win32",
-    vendor: "Google Inc.",
-    language: "en-US",
-    languages: ["en-US", "en"],
-    screenWidth: 1366,
-    screenHeight: 768,
-    colorDepth: 24,
-    deviceMemory: 4,
-    hardwareConcurrency: 4,
-    doNotTrack: null,
-  },
-  {
-    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
-    platform: "Win32",
-    vendor: "Google Inc.",
-    language: "en-US",
-    languages: ["en-US"],
-    screenWidth: 2560,
-    screenHeight: 1440,
-    colorDepth: 24,
-    deviceMemory: 16,
-    hardwareConcurrency: 12,
-    doNotTrack: null,
-  },
-  // Edge on Windows
-  {
-    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
-    platform: "Win32",
-    vendor: "Google Inc.",
-    language: "en-US",
-    languages: ["en-US", "en"],
-    screenWidth: 1920,
-    screenHeight: 1080,
-    colorDepth: 24,
-    deviceMemory: 8,
-    hardwareConcurrency: 8,
-    doNotTrack: null,
-  },
-  {
-    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
-    platform: "Win32",
-    vendor: "Google Inc.",
-    language: "en-GB",
-    languages: ["en-GB", "en"],
-    screenWidth: 1366,
-    screenHeight: 768,
-    colorDepth: 24,
-    deviceMemory: 4,
-    hardwareConcurrency: 4,
-    doNotTrack: null,
-  },
-  // Chrome on macOS
-  {
-    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    platform: "MacIntel",
-    vendor: "Google Inc.",
-    language: "en-US",
-    languages: ["en-US", "en"],
-    screenWidth: 1440,
-    screenHeight: 900,
-    colorDepth: 30,
-    deviceMemory: 8,
-    hardwareConcurrency: 8,
-    doNotTrack: null,
-  },
-  {
-    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
-    platform: "MacIntel",
-    vendor: "Google Inc.",
-    language: "en-US",
-    languages: ["en-US"],
-    screenWidth: 2560,
-    screenHeight: 1600,
-    colorDepth: 30,
-    deviceMemory: 16,
-    hardwareConcurrency: 10,
-    doNotTrack: null,
-  },
-  // Safari on macOS
-  {
-    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15",
-    platform: "MacIntel",
-    vendor: "Apple Computer, Inc.",
-    language: "en-US",
-    languages: ["en-US"],
-    screenWidth: 1440,
-    screenHeight: 900,
-    colorDepth: 30,
-    deviceMemory: undefined, // Safari doesn't expose this
-    hardwareConcurrency: 8,
-    doNotTrack: null,
-  },
-  {
-    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
-    platform: "MacIntel",
-    vendor: "Apple Computer, Inc.",
-    language: "en-US",
-    languages: ["en-US", "en"],
-    screenWidth: 1680,
-    screenHeight: 1050,
-    colorDepth: 30,
-    deviceMemory: undefined,
-    hardwareConcurrency: 10,
-    doNotTrack: null,
-  },
-  // Chrome on Linux (less common but adds variety)
-  {
-    userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    platform: "Linux x86_64",
-    vendor: "Google Inc.",
-    language: "en-US",
-    languages: ["en-US", "en"],
-    screenWidth: 1920,
-    screenHeight: 1080,
-    colorDepth: 24,
-    deviceMemory: 8,
-    hardwareConcurrency: 8,
-    doNotTrack: null,
-  },
-];
-
-// Current fingerprint for this session (randomized per tab)
-let currentFingerprint = null;
-
 let enabled = false;
 let poisonContainerId = null;
 let poisonInterval = null;
@@ -329,6 +188,7 @@ export const VitaminPoison = {
   init() {
     this.loadSettings();
     this.registerActor();
+    this.setStartPage();
     this.checkFirstRun();
 
     // Auto-start if enabled
@@ -373,6 +233,17 @@ export const VitaminPoison = {
       });
     } catch (e) {
       console.error("[VitaminPoison] Error creating widget:", e);
+    }
+  },
+
+  // Point about:newtab at the Vitamin start page. AboutNewTab.newTabURL is the
+  // supported override, so the base AboutNewTabRedirector stays untouched -
+  // one less file to re-merge every time the browser rebases.
+  setStartPage() {
+    try {
+      lazy.AboutNewTab.newTabURL = "chrome://browser/content/vitamin-newtab.html";
+    } catch (e) {
+      console.error("[VitaminPoison] Failed to set start page:", e);
     }
   },
 
@@ -659,10 +530,6 @@ Tabs: ${stats.tabsOpened} | Searches: ${stats.searchesPerformed} | Sites: ${stat
     return arr[Math.floor(Math.random() * arr.length)];
   },
 
-  getRandomFingerprint() {
-    return this.getRandomItem(FINGERPRINT_PROFILES);
-  },
-
   getRandomSearchUrl() {
     const engines = this.getActiveSearchEngines();
     const engine = this.getRandomItem(engines);
@@ -694,16 +561,11 @@ Tabs: ${stats.tabsOpened} | Searches: ${stats.searchesPerformed} | Sites: ${stat
       const url = this.getRandomUrl();
       const isSearchPage = url.includes("?q=") || url.includes("?p=");
 
-      // Pick a random fingerprint for this tab
-      const fingerprint = this.getRandomFingerprint();
-
       const tab = win.gBrowser.addTab(url, {
         triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
         userContextId: poisonContainerId,
       });
 
-      // Store fingerprint on tab for later use
-      tab._vitaminFingerprint = fingerprint;
       openPoisonTabs.add(tab);
 
       // Update stats
@@ -718,12 +580,9 @@ Tabs: ${stats.tabsOpened} | Searches: ${stats.searchesPerformed} | Sites: ${stat
       const browser = win.gBrowser.getBrowserForTab(tab);
       const self = this;
 
-      // Set up User-Agent spoofing for this browser
-      this.setupUserAgentSpoofing(browser, fingerprint);
-
       const startSimulation = () => {
         win.setTimeout(() => {
-          self.simulateHumanBehavior(win, browser, tab, isSearchPage, fingerprint);
+          self.simulateHumanBehavior(win, browser, tab, isSearchPage);
         }, 2000);
       };
 
@@ -759,48 +618,6 @@ Tabs: ${stats.tabsOpened} | Searches: ${stats.searchesPerformed} | Sites: ${stat
     } catch (e) {
       console.error("[VitaminPoison] Error opening poison tab:", e);
     }
-  },
-
-  setupUserAgentSpoofing(browser, fingerprint) {
-    // Use nsIHttpChannel observer to modify User-Agent header
-    try {
-      const dominated = browser.browsingContext?.id;
-      if (!dominated) return;
-
-      // Store the mapping for the HTTP observer
-      if (!this._browserFingerprints) {
-        this._browserFingerprints = new Map();
-        this.registerHttpObserver();
-      }
-      this._browserFingerprints.set(dominated, fingerprint);
-    } catch (e) {}
-  },
-
-  registerHttpObserver() {
-    if (this._httpObserverRegistered) return;
-
-    const self = this;
-    this._httpObserver = {
-      observe(subject, topic, data) {
-        if (topic !== "http-on-modify-request") return;
-
-        try {
-          const channel = subject.QueryInterface(Ci.nsIHttpChannel);
-          const dominated = channel.loadInfo?.browsingContextID;
-
-          if (dominated && self._browserFingerprints?.has(dominated)) {
-            const fp = self._browserFingerprints.get(dominated);
-            channel.setRequestHeader("User-Agent", fp.userAgent, false);
-            // Also set Accept-Language to match
-            channel.setRequestHeader("Accept-Language", fp.language + ",en;q=0.9", false);
-          }
-        } catch (e) {}
-      },
-      QueryInterface: ChromeUtils.generateQI(["nsIObserver"]),
-    };
-
-    Services.obs.addObserver(this._httpObserver, "http-on-modify-request");
-    this._httpObserverRegistered = true;
   },
 
   registerActor() {
@@ -841,7 +658,7 @@ Tabs: ${stats.tabsOpened} | Searches: ${stats.searchesPerformed} | Sites: ${stat
     } catch (e) {}
   },
 
-  async simulateHumanBehavior(win, browser, tab, isSearchPage, fingerprint) {
+  async simulateHumanBehavior(win, browser, tab, isSearchPage) {
     try {
       const browsingContext = browser.browsingContext;
       if (!browsingContext) return;
@@ -862,7 +679,6 @@ Tabs: ${stats.tabsOpened} | Searches: ${stats.searchesPerformed} | Sites: ${stat
       actor.sendAsyncMessage("VitaminPoison:SimulateBehavior", {
         sequence: behaviorSequence,
         isSearchPage,
-        fingerprint // Pass fingerprint for JS property spoofing
       });
     } catch (e) {}
   },
@@ -873,14 +689,6 @@ Tabs: ${stats.tabsOpened} | Searches: ${stats.searchesPerformed} | Sites: ${stat
     // 10% chance: Do almost nothing (distracted user)
     if (Math.random() < 0.1) {
       sequence.push({ type: "pause", duration: 2000 + Math.random() * 5000 });
-      if (Math.random() < 0.5) {
-        sequence.push({
-          type: "mouseMove",
-          x: 300 + Math.random() * 200,
-          y: 200 + Math.random() * 100,
-          duration: 500
-        });
-      }
       sequence.push({ type: "pause", duration: 1000 + Math.random() * 3000 });
       return sequence;
     }
@@ -889,14 +697,6 @@ Tabs: ${stats.tabsOpened} | Searches: ${stats.searchesPerformed} | Sites: ${stat
     sequence.push({
       type: "pause",
       duration: 500 + Math.random() * 1500
-    });
-
-    // Mouse movement to center of page
-    sequence.push({
-      type: "mouseMove",
-      x: 400 + Math.random() * 400,
-      y: 300 + Math.random() * 200,
-      duration: 300 + Math.random() * 500
     });
 
     // Initial scroll down to see content
@@ -911,22 +711,6 @@ Tabs: ${stats.tabsOpened} | Searches: ${stats.searchesPerformed} | Sites: ${stat
       type: "pause",
       duration: 1000 + Math.random() * 2000
     });
-
-    // More mouse movements (mimicking reading/scanning)
-    const numMouseMoves = 1 + Math.floor(Math.random() * 3);
-    for (let i = 0; i < numMouseMoves; i++) {
-      sequence.push({
-        type: "mouseMove",
-        x: 200 + Math.random() * 600,
-        y: 200 + Math.random() * 400,
-        duration: 200 + Math.random() * 400
-      });
-
-      sequence.push({
-        type: "pause",
-        duration: 300 + Math.random() * 800
-      });
-    }
 
     // Scrolling - mix of down and up
     const numScrolls = 2 + Math.floor(Math.random() * 4);
@@ -947,16 +731,6 @@ Tabs: ${stats.tabsOpened} | Searches: ${stats.searchesPerformed} | Sites: ${stat
         type: "pause",
         duration: longPause ? (2000 + Math.random() * 3000) : (500 + Math.random() * 1000)
       });
-
-      // Occasional mouse movement while scrolling
-      if (Math.random() < 0.4) {
-        sequence.push({
-          type: "mouseMove",
-          x: 150 + Math.random() * 700,
-          y: 250 + Math.random() * 300,
-          duration: 250 + Math.random() * 350
-        });
-      }
 
       // 15% chance: Random idle moment (user distracted)
       if (Math.random() < 0.15) {
@@ -1116,11 +890,6 @@ Tabs: ${stats.tabsOpened} | Searches: ${stats.searchesPerformed} | Sites: ${stat
     } catch (e) {}
 
     openPoisonTabs.clear();
-
-    // Clear fingerprint mappings
-    if (this._browserFingerprints) {
-      this._browserFingerprints.clear();
-    }
 
     // Show summary notification
     if (win) {

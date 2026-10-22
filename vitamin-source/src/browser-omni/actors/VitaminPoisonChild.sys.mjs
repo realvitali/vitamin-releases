@@ -3,23 +3,18 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 /**
- * VitaminPoisonChild - Content process actor for human-like behavior simulation
- * Implements realistic mouse movements, scrolling, and link clicking
+ * VitaminPoisonChild - Content process actor for poison tab activity
+ *
+ * Scrolls, dismisses cookie banners, and follows search results so the visit
+ * looks like a real session to the trackers embedded in the page.
+ *
+ * Deliberately does NOT synthesise mouse events. Events created from script
+ * carry isTrusted === false, so anti-bot systems reject them outright while
+ * their mere presence is itself a bot signal. Scrolling and link navigation
+ * below are real: they go through the browser, not through fake events.
  */
 
 export class VitaminPoisonChild extends JSWindowActorChild {
-  constructor() {
-    super();
-    this.currentX = 0;
-    this.currentY = 0;
-    // Fitts's Law constants (empirically derived)
-    this.FITTS_A = 50;  // Base time (ms)
-    this.FITTS_B = 150; // Movement factor
-    // Human micro-tremor frequency (~10Hz)
-    this.TREMOR_FREQ = 10;
-    this.TREMOR_AMP = 1.5;
-  }
-
   receiveMessage(message) {
     switch (message.name) {
       case "VitaminPoison:Scroll":
@@ -67,285 +62,52 @@ export class VitaminPoisonChild extends JSWindowActorChild {
     doNext();
   }
 
-  // Main behavior simulation entry point
+  // Main behavior entry point
   simulateBehavior(data) {
-    const { sequence, isSearchPage, fingerprint } = data;
+    const { sequence } = data;
 
-    // Spoof fingerprint properties first (before any trackers can read them)
-    if (fingerprint) {
-      this.spoofFingerprint(fingerprint);
-    }
-
-    // Initialize mouse position
-    this.currentX = this.contentWindow.innerWidth / 2;
-    this.currentY = this.contentWindow.innerHeight / 2;
-
-    // First check for CAPTCHA
-    this.contentWindow.setTimeout(async () => {
-      const captchaResult = this.detectAndHandleRecaptcha();
-
-      if (captchaResult.detected) {
-        if (captchaResult.solvable && captchaResult.element) {
-          // Try to solve checkbox CAPTCHA
-          const solved = await this.attemptRecaptchaCheckbox(captchaResult.element);
-          if (!solved) {
-            // Failed to solve - notify parent to close tab
-            this.sendAsyncMessage("VitaminPoison:CaptchaDetected", {
-              type: captchaResult.type,
-              solved: false
-            });
-            return;
-          }
-          // Solved! Continue with behavior
-        } else {
-          // Unsolvable CAPTCHA - notify parent to close tab
-          this.sendAsyncMessage("VitaminPoison:CaptchaDetected", {
-            type: captchaResult.type,
-            solved: false
-          });
-          return;
-        }
+    this.contentWindow.setTimeout(() => {
+      // Any CAPTCHA means this tab is burnt - a scripted click cannot pass one,
+      // so tell the parent to close it instead of pretending to solve it.
+      if (this.detectCaptcha()) {
+        this.sendAsyncMessage("VitaminPoison:CaptchaDetected", {});
+        return;
       }
 
-      // Handle cookie banners
       this.handleCookieBanner();
 
-      // Start behavior sequence after brief delay
       this.contentWindow.setTimeout(() => {
         this.executeSequence(sequence, 0);
       }, 500);
     }, 1000);
   }
 
-  // Spoof navigator and screen properties to match the fingerprint
-  // Note: JS property spoofing is limited due to CSP - HTTP headers do the heavy lifting
-  spoofFingerprint(fp) {
-    // Fingerprint spoofing via JS is unreliable due to CSP restrictions
-    // The HTTP User-Agent header spoofing in the parent process handles the main fingerprint
-    // This is intentionally minimal to avoid browser freezes
-    return;
-  }
-
   executeSequence(sequence, index) {
     if (index >= sequence.length) return;
 
     const action = sequence[index];
+    const next = () => this.executeSequence(sequence, index + 1);
 
     try {
       switch (action.type) {
         case "pause":
-          this.contentWindow.setTimeout(() => {
-            this.executeSequence(sequence, index + 1);
-          }, action.duration);
-          break;
-
-        case "mouseMove":
-          this.simulateMouseMove(action.x, action.y, action.duration, () => {
-            this.executeSequence(sequence, index + 1);
-          });
+          this.contentWindow.setTimeout(next, action.duration);
           break;
 
         case "scroll":
-          this.simulateSmoothScroll(action.amount, action.duration, () => {
-            this.executeSequence(sequence, index + 1);
-          });
+          this.simulateSmoothScroll(action.amount, action.duration, next);
           break;
 
         case "clickSearchResult":
-          this.clickSearchResult(action.resultIndex, () => {
-            this.executeSequence(sequence, index + 1);
-          });
+          this.clickSearchResult(action.resultIndex, next);
           break;
 
         default:
-          this.executeSequence(sequence, index + 1);
+          next();
       }
     } catch (e) {
       // Continue with next action even if one fails
-      this.contentWindow.setTimeout(() => {
-        this.executeSequence(sequence, index + 1);
-      }, 100);
-    }
-  }
-
-  // Fitts's Law: Calculate realistic movement time based on distance and target size
-  fittsMovementTime(distance, targetWidth = 50) {
-    // MT = a + b * log2(D/W + 1)
-    const id = Math.log2(distance / targetWidth + 1); // Index of difficulty
-    return this.FITTS_A + this.FITTS_B * id;
-  }
-
-  // Human-like velocity profile (slow-fast-slow with asymmetry)
-  velocityProfile(t) {
-    // Minimum jerk trajectory (realistic human movement)
-    // Slightly asymmetric - faster acceleration, slower deceleration
-    const t2 = t * t;
-    const t3 = t2 * t;
-    const t4 = t3 * t;
-    const t5 = t4 * t;
-    return 10 * t3 - 15 * t4 + 6 * t5;
-  }
-
-  // Generate micro-tremor (human hand shake ~8-12Hz)
-  microTremor(time) {
-    const freq = this.TREMOR_FREQ + (Math.random() - 0.5) * 4;
-    const amp = this.TREMOR_AMP * (0.5 + Math.random() * 0.5);
-    return Math.sin(time * freq * 2 * Math.PI / 1000) * amp;
-  }
-
-  // Bezier curve for natural mouse movement
-  bezierPoint(t, p0, p1, p2, p3) {
-    const u = 1 - t;
-    return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
-  }
-
-  // Generate control points with human-like curvature
-  generateControlPoints(startX, startY, endX, endY) {
-    const dx = endX - startX;
-    const dy = endY - startY;
-    const dist = Math.sqrt(dx * dx + dy * dy);
-
-    // Curvature varies with distance (longer = more curve)
-    const curveFactor = Math.min(0.4, dist / 1000);
-
-    // Perpendicular offset for arc
-    const perpX = -dy / dist * curveFactor * dist * (Math.random() - 0.3);
-    const perpY = dx / dist * curveFactor * dist * (Math.random() - 0.3);
-
-    const cp1x = startX + dx * 0.25 + perpX * 0.5;
-    const cp1y = startY + dy * 0.25 + perpY * 0.5;
-    const cp2x = startX + dx * 0.75 + perpX * 0.5;
-    const cp2y = startY + dy * 0.75 + perpY * 0.5;
-
-    return { cp1x, cp1y, cp2x, cp2y };
-  }
-
-  // Fitts's Law mouse movement with overshoot and correction
-  simulateMouseMove(targetX, targetY, requestedDuration, callback) {
-    const startX = this.currentX;
-    const startY = this.currentY;
-    const dx = targetX - startX;
-    const dy = targetY - startY;
-    const distance = Math.sqrt(dx * dx + dy * dy);
-
-    if (distance < 5) {
-      callback();
-      return;
-    }
-
-    // Use Fitts's Law for duration (ignore requested, calculate realistic)
-    const duration = Math.max(150, this.fittsMovementTime(distance));
-
-    // 30% chance of overshoot on longer movements
-    const willOvershoot = distance > 100 && Math.random() < 0.3;
-    const overshootAmount = willOvershoot ? (0.05 + Math.random() * 0.1) : 0;
-
-    // Overshoot target
-    const overshootX = targetX + dx * overshootAmount;
-    const overshootY = targetY + dy * overshootAmount;
-
-    const { cp1x, cp1y, cp2x, cp2y } = this.generateControlPoints(startX, startY, overshootX, overshootY);
-
-    const steps = Math.max(15, Math.floor(duration / 12)); // ~83fps for smoothness
-    let currentStep = 0;
-    const startTime = Date.now();
-    const self = this;
-
-    const moveStep = () => {
-      const elapsed = Date.now() - startTime;
-      const t = Math.min(1, elapsed / duration);
-
-      if (t >= 1) {
-        if (willOvershoot) {
-          // Correction movement back to actual target
-          self.currentX = overshootX;
-          self.currentY = overshootY;
-          self.contentWindow.setTimeout(() => {
-            self.simulateCorrection(targetX, targetY, callback);
-          }, 30 + Math.random() * 50);
-        } else {
-          self.currentX = targetX;
-          self.currentY = targetY;
-          self.dispatchMouseEvent("mousemove", targetX, targetY);
-          callback();
-        }
-        return;
-      }
-
-      // Apply velocity profile
-      const vt = self.velocityProfile(t);
-
-      const x = self.bezierPoint(vt, startX, cp1x, cp2x, overshootX);
-      const y = self.bezierPoint(vt, startY, cp1y, cp2y, overshootY);
-
-      // Add micro-tremor
-      const tremor = self.microTremor(elapsed);
-      const tremorAngle = Math.random() * Math.PI * 2;
-
-      self.currentX = x + Math.cos(tremorAngle) * tremor;
-      self.currentY = y + Math.sin(tremorAngle) * tremor;
-
-      self.dispatchMouseEvent("mousemove", self.currentX, self.currentY);
-
-      self.contentWindow.setTimeout(moveStep, 12);
-    };
-
-    moveStep();
-  }
-
-  // Correction movement after overshoot (quick, small adjustment)
-  simulateCorrection(targetX, targetY, callback) {
-    const startX = this.currentX;
-    const startY = this.currentY;
-    const distance = Math.sqrt((targetX - startX) ** 2 + (targetY - startY) ** 2);
-    const duration = 50 + distance * 2;
-    const steps = Math.max(5, Math.floor(duration / 16));
-    let currentStep = 0;
-    const self = this;
-
-    const correctStep = () => {
-      currentStep++;
-      const t = currentStep / steps;
-
-      // Quick ease-out
-      const et = 1 - Math.pow(1 - t, 2);
-
-      self.currentX = startX + (targetX - startX) * et;
-      self.currentY = startY + (targetY - startY) * et;
-      self.dispatchMouseEvent("mousemove", self.currentX, self.currentY);
-
-      if (currentStep >= steps) {
-        self.currentX = targetX;
-        self.currentY = targetY;
-        callback();
-      } else {
-        self.contentWindow.setTimeout(correctStep, 16);
-      }
-    };
-
-    correctStep();
-  }
-
-  // Dispatch mouse event at given coordinates
-  dispatchMouseEvent(type, x, y) {
-    try {
-      const event = new this.contentWindow.MouseEvent(type, {
-        bubbles: true,
-        cancelable: true,
-        clientX: x,
-        clientY: y,
-        screenX: x,
-        screenY: y,
-        view: this.contentWindow
-      });
-
-      // Find element at position and dispatch event
-      const element = this.document.elementFromPoint(x, y);
-      if (element) {
-        element.dispatchEvent(event);
-      }
-    } catch (e) {
-      // Ignore errors from event dispatch
+      this.contentWindow.setTimeout(next, 100);
     }
   }
 
@@ -380,25 +142,6 @@ export class VitaminPoisonChild extends JSWindowActorChild {
 
   // Check if URL is safe to click
   isUrlSafe(href) {
-    // BLOCK: Only allow http/https protocols
-    try {
-      const url = new URL(href);
-      if (url.protocol !== "http:" && url.protocol !== "https:") return false;
-      // BLOCK: Local/private network addresses
-      const hostname = url.hostname;
-      if (hostname === "localhost" ||
-          hostname === "127.0.0.1" ||
-          hostname === "::1" ||
-          hostname.startsWith("192.168.") ||
-          hostname.startsWith("10.") ||
-          hostname.startsWith("172.") ||
-          hostname.endsWith(".local")) {
-        return false;
-      }
-    } catch (e) {
-      return false; // Invalid URL
-    }
-
     const lowerHref = href.toLowerCase();
 
     // BLOCK: Download file extensions
@@ -458,127 +201,35 @@ export class VitaminPoisonChild extends JSWindowActorChild {
     return true;
   }
 
-  // Detect and handle reCAPTCHA challenges
-  detectAndHandleRecaptcha() {
+  // Detect a CAPTCHA / bot wall. Detection only - none of these are solvable
+  // from script, so the caller closes the tab and moves on.
+  detectCaptcha() {
     try {
       const doc = this.document;
-      const url = this.contentWindow.location.href;
 
-      // Check for Google "unusual traffic" page
-      if (url.includes("google.com") && url.includes("sorry")) {
-        return { detected: true, type: "blocked", solvable: false };
+      if (this.contentWindow.location.href.includes("/sorry/")) return true;
+
+      if (doc.querySelector(
+        'iframe[src*="recaptcha"], .g-recaptcha, .recaptcha-checkbox, [data-sitekey], ' +
+        '.rc-imageselect, [class*="rc-image"], .h-captcha, iframe[src*="hcaptcha"], ' +
+        'iframe[src*="challenges.cloudflare.com"], .cf-turnstile'
+      )) {
+        return true;
       }
 
-      // Check for reCAPTCHA iframe
-      const recaptchaFrame = doc.querySelector('iframe[src*="recaptcha"]');
-      if (recaptchaFrame) {
-        return { detected: true, type: "recaptcha_frame", solvable: false };
-      }
-
-      // Check for reCAPTCHA v2 checkbox
-      const recaptchaCheckbox = doc.querySelector('.g-recaptcha, .recaptcha-checkbox, [data-sitekey]');
-      if (recaptchaCheckbox) {
-        return { detected: true, type: "checkbox", solvable: true, element: recaptchaCheckbox };
-      }
-
-      // Check for image challenge (if already triggered)
-      const imageChallenge = doc.querySelector('.rc-imageselect, .rc-image-tile-wrapper, [class*="rc-image"]');
-      if (imageChallenge) {
-        return { detected: true, type: "image_challenge", solvable: false };
-      }
-
-      // Check for hCaptcha
-      const hcaptcha = doc.querySelector('.h-captcha, iframe[src*="hcaptcha"]');
-      if (hcaptcha) {
-        return { detected: true, type: "hcaptcha", solvable: false };
-      }
-
-      // Check for generic CAPTCHA indicators in page text
       const bodyText = doc.body?.innerText?.toLowerCase() || "";
-      if (bodyText.includes("unusual traffic") ||
-          bodyText.includes("not a robot") ||
-          bodyText.includes("verify you're human") ||
-          bodyText.includes("captcha")) {
-        return { detected: true, type: "generic", solvable: false };
-      }
-
-      return { detected: false };
-    } catch (e) {
-      return { detected: false };
-    }
-  }
-
-  // Attempt to solve reCAPTCHA checkbox (just click it with human-like behavior)
-  async attemptRecaptchaCheckbox(element) {
-    try {
-      // Find the actual clickable checkbox
-      let checkbox = element.querySelector('.recaptcha-checkbox') ||
-                     element.querySelector('[role="checkbox"]') ||
-                     element;
-
-      // Try to find it in iframe if not directly accessible
-      if (!checkbox || !checkbox.getBoundingClientRect) {
-        const iframe = this.document.querySelector('iframe[src*="recaptcha"]');
-        if (iframe) {
-          try {
-            const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
-            if (iframeDoc) {
-              checkbox = iframeDoc.querySelector('.recaptcha-checkbox, [role="checkbox"]');
-            }
-          } catch (e) {
-            // Cross-origin iframe, can't access
-            return false;
-          }
-        }
-      }
-
-      if (!checkbox) return false;
-
-      const rect = checkbox.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return false;
-
-      // Calculate click position with slight randomness (humans don't click center exactly)
-      const clickX = rect.left + rect.width * (0.3 + Math.random() * 0.4);
-      const clickY = rect.top + rect.height * (0.3 + Math.random() * 0.4);
-
-      // Move mouse to checkbox with Fitts's Law timing
-      return new Promise(resolve => {
-        // Pre-click pause (human hesitation)
-        this.contentWindow.setTimeout(() => {
-          this.simulateMouseMove(clickX, clickY, 0, () => {
-            // Pause before clicking (reading/confirming)
-            this.contentWindow.setTimeout(() => {
-              // Click sequence
-              this.dispatchMouseEvent("mousedown", clickX, clickY);
-              this.contentWindow.setTimeout(() => {
-                this.dispatchMouseEvent("mouseup", clickX, clickY);
-                this.dispatchMouseEvent("click", clickX, clickY);
-
-                // Try actual click too
-                try { checkbox.click(); } catch (e) {}
-
-                // Wait to see if image challenge appears
-                this.contentWindow.setTimeout(() => {
-                  const result = this.detectAndHandleRecaptcha();
-                  if (result.type === "image_challenge") {
-                    resolve(false); // Failed, image challenge appeared
-                  } else if (!result.detected) {
-                    resolve(true); // Success, CAPTCHA gone
-                  } else {
-                    resolve(false); // Still there, failed
-                  }
-                }, 2000);
-              }, 50 + Math.random() * 80);
-            }, 200 + Math.random() * 400);
-          });
-        }, 500 + Math.random() * 500);
-      });
+      return bodyText.includes("unusual traffic") ||
+             bodyText.includes("not a robot") ||
+             bodyText.includes("verify you're human") ||
+             bodyText.includes("captcha");
     } catch (e) {
       return false;
     }
   }
 
-  // Try to handle cookie consent banners (accept to maximize tracking/poisoning)
+  // Try to handle cookie consent banners (accept to maximize tracking/poisoning).
+  // ponytail: element.click() is untrusted but consent banners are plain site JS
+  // with no bot checks, so it works. Anything that validates isTrusted won't.
   handleCookieBanner() {
     // Words that indicate we should NOT click (settings/manage buttons)
     const rejectWords = [
@@ -678,7 +329,6 @@ export class VitaminPoisonChild extends JSWindowActorChild {
       }
 
       if (bestMatch) {
-        const text = (bestMatch.textContent || '').toLowerCase().trim().substring(0, 30);
         bestMatch.click();
         return true;
       }
@@ -689,7 +339,8 @@ export class VitaminPoisonChild extends JSWindowActorChild {
     }
   }
 
-  // Find and click a search result
+  // Find and follow a search result. The navigation is real - it is an
+  // ordinary link activation, not a synthesised click event.
   clickSearchResult(resultIndex, callback) {
     try {
       // Common selectors for search results across different engines
@@ -756,31 +407,13 @@ export class VitaminPoisonChild extends JSWindowActorChild {
       const targetIndex = Math.min(resultIndex, links.length - 1);
       const targetLink = links[targetIndex];
 
-      // Get link position
-      const rect = targetLink.getBoundingClientRect();
-      const linkX = rect.left + rect.width / 2 + (Math.random() - 0.5) * rect.width * 0.5;
-      const linkY = rect.top + rect.height / 2 + (Math.random() - 0.5) * rect.height * 0.3;
-
-      // Move mouse to link first
-      this.simulateMouseMove(linkX, linkY, 300 + Math.random() * 200, () => {
-        // Small pause before clicking (human hesitation)
-        this.contentWindow.setTimeout(() => {
-          // Dispatch click events
-          this.dispatchMouseEvent("mousedown", linkX, linkY);
-          this.contentWindow.setTimeout(() => {
-            this.dispatchMouseEvent("mouseup", linkX, linkY);
-            this.dispatchMouseEvent("click", linkX, linkY);
-
-            // Actually navigate if event didn't trigger it
-            this.contentWindow.setTimeout(() => {
-              try {
-                targetLink.click();
-              } catch (e) {}
-              callback();
-            }, 100);
-          }, 50 + Math.random() * 100);
-        }, 100 + Math.random() * 200);
-      });
+      // Pause before following, the way a reader would
+      this.contentWindow.setTimeout(() => {
+        try {
+          targetLink.click();
+        } catch (e) {}
+        callback();
+      }, 400 + Math.random() * 600);
 
     } catch (e) {
       callback();
